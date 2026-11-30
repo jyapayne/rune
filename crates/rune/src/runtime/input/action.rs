@@ -209,6 +209,8 @@ pub(crate) fn merge(tx: &mut Tx, one: Tx) {
     tx.pick_reads.extend(one.pick_reads);
     tx.paste |= one.paste;
     tx.clipboard_reads.extend(one.clipboard_reads);
+    tx.primary_reads.extend(one.primary_reads);
+    if one.primary_write.is_some() { tx.primary_write = one.primary_write; }
     if let Some(one) = one.trace {
         let trace = tx.trace.get_or_insert_with(Default::default);
         trace.events.extend(one.events);

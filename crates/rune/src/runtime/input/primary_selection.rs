@@ -20,6 +20,20 @@ pub(crate) struct PrimarySelection {
     pub(crate) write: Option<String>,
     /// The text field a middle click pastes it into.
     pub(crate) paste: Option<String>,
+    /// `Tx::read_primary_selection` reads for the clipboard's flush to start, by id.
+    pub(crate) reads: Vec<u64>,
+}
+
+impl PrimarySelection {
+    /// `Tx::set_primary_selection`: `text` goes on it.
+    pub(crate) fn set(&mut self, text: String) {
+        self.written = Some(text_hash(&text));
+        self.write = Some(text);
+    }
+}
+
+fn text_hash(text: &str) -> u64 {
+    std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(text)
 }
 
 impl RuntimeCore {
@@ -38,10 +52,8 @@ impl RuntimeCore {
             None => self.selected_text(app),
         };
         let Some(text) = text else { return };
-        let hash = std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(&text);
-        if self.edit.primary.written == Some(hash) { return; }
-        self.edit.primary.written = Some(hash);
-        self.edit.primary.write = Some(text);
+        if self.edit.primary.written == Some(text_hash(&text)) { return; }
+        self.edit.primary.set(text);
     }
 
     /// A middle press at (x, y): on a text field that takes text, it focuses the field with its
@@ -55,3 +67,7 @@ impl RuntimeCore {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "primary_selection_tests.rs"]
+mod tests;

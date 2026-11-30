@@ -1485,6 +1485,21 @@ copy and `content()` shows what Rune wrote. `Runtime::paste_content` and the scr
 `{"paste": "Hi"}`; `png` is a file path) paste
 several forms through the same routing, sanitised as a real paste is.
 
+#### Primary selection (Linux)
+
+Linux keeps a primary selection apart from the clipboard: text selected with the pointer in a
+field or selectable text goes on it when the button comes up, and a middle click in a field
+pastes it there; a secure field's text never goes on it. A view that draws its own selection (a
+terminal, say) puts text there with `tx.set_primary_selection(text)` and reads it with
+`tx.read_primary_selection(|s, text, tx| ..)`, which always answers, with empty text when there's
+none and on other platforms. On Wayland Rune uses `zwp_primary_selection_device_manager_v1` on
+its windows' own connection, offering a source set with the serial of the latest pointer enter
+or button and reading the offer the compositor gives the window under the pointer, as GTK, Qt
+and terminals do; on X11, with no Wayland window up, or on a compositor without that protocol,
+through arboard (X11's `PRIMARY`, Wayland's data control). In tests,
+`clipboard::memory()` keeps one: `set_primary_selection` stands in for another app's selection
+and `primary_selection()` shows what Rune put there.
+
 `tx.fly_text("prompt", "sent-text")` hands a visible plain-text field to a newly
 mounted, uniquely keyed text node. The runtime captures its visible glyphs before
 committing and measures the destination after growth/scroll each frame. One 0.32 s

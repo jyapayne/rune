@@ -67,4 +67,27 @@ impl Tx {
         });
         self.clipboard_reads.push(ClipboardRead(Rc::new(std::cell::Cell::new(Some(f)))));
     }
+
+    /// Put `text` on Linux's primary selection after this handler, as selecting text in a field
+    /// does: a middle click in another app pastes it (Wayland's primary selection protocol, or
+    /// X11's `PRIMARY`). For a selection a view draws itself, a terminal's say. Other platforms
+    /// have no primary selection, and nothing happens there. A test clipboard
+    /// ([`memory`](crate::clipboard::memory)) keeps it apart from its clipboard.
+    pub fn set_primary_selection(&mut self, text: impl Into<String>) {
+        self.primary_write = Some(text.into());
+    }
+
+    /// Read Linux's primary selection off the event thread and hand its text to `f`, as an
+    /// update, once it arrives: empty when it holds no text, and always on other platforms.
+    /// Nothing is pasted anywhere; a middle click in a text field pastes it by itself.
+    ///
+    /// ```ignore
+    /// tx.read_primary_selection(|s: &mut Terminal, text, _| s.paste(text));
+    /// ```
+    pub fn read_primary_selection<S: 'static>(&mut self, f: impl FnOnce(&mut S, &str, &mut Tx) + 'static) {
+        let f: ReadFn = Box::new(move |s, content, tx| {
+            if let Some(s) = s.cast::<S>() { f(s, content.text(), tx); }
+        });
+        self.primary_reads.push(ClipboardRead(Rc::new(std::cell::Cell::new(Some(f)))));
+    }
 }

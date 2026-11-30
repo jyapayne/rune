@@ -43,19 +43,19 @@ impl Client {
     /// Hands the OS what the runtime asked of the primary selection.
     pub(super) fn flush_primary(&self, rt: &mut crate::runtime::RuntimeCore) {
         let write = rt.edit.primary.write.take();
-        let paste = rt.edit.primary.paste.take();
-        if write.is_none() && paste.is_none() { return; }
+        let reads = primary_reads(rt);
+        if write.is_none() && reads.is_empty() { return; }
         let wayland = wayland_drop::primary_available();
         if let Some(text) = write {
             if wayland { wayland_drop::set_primary(text); } else { worker().send(Request::Write(text)).ok(); }
         }
-        let Some(target) = paste else { return };
-        // The answer comes back as field `target`'s paste.
-        let (reply, wake) = (self.sender.clone(), self.wake.clone());
-        let done: Pasted = Box::new(move |text| {
-            let text = text.filter(|t| !t.is_empty()).map(|t| ClipboardContent::from(Zeroizing::new(t)));
-            if let Some(answer) = Purpose::Paste(Some(target), Forms::Text).reply(text) && reply.send(answer).is_ok() { wake(); }
-        });
-        if wayland { wayland_drop::paste_primary(done); } else { worker().send(Request::Read(done)).ok(); }
+        for purpose in reads {
+            let (reply, wake) = (self.sender.clone(), self.wake.clone());
+            let done: Pasted = Box::new(move |text| {
+                let text = text.filter(|t| !t.is_empty()).map(|t| ClipboardContent::from(Zeroizing::new(t)));
+                if let Some(answer) = purpose.reply(text) && reply.send(answer).is_ok() { wake(); }
+            });
+            if wayland { wayland_drop::paste_primary(done); } else { worker().send(Request::Read(done)).ok(); }
+        }
     }
 }

@@ -113,6 +113,22 @@ impl RuntimeCore {
             self.edit.clipboard_reads.push((self.edit.next_clipboard_read, read));
             self.edit.read_requests.push(self.edit.next_clipboard_read);
         }
+        if let Some(text) = tx.primary_write.take() {
+            #[cfg(target_os = "linux")]
+            self.edit.primary.set(text);
+            #[cfg(not(target_os = "linux"))]
+            drop(text);
+        }
+        for read in tx.primary_reads.drain(..).filter_map(|read| read.take()) {
+            self.edit.next_clipboard_read += 1;
+            let id = self.edit.next_clipboard_read;
+            self.edit.clipboard_reads.push((id, read));
+            #[cfg(target_os = "linux")]
+            self.edit.primary.reads.push(id);
+            // No primary selection elsewhere: the read hears it's empty.
+            #[cfg(not(target_os = "linux"))]
+            self.read_result(id, crate::ClipboardContent::default());
+        }
         self.host.popups.extend(tx.popups.drain(..).filter_map(|call| call.take()));
         for request in tx.file_dialogs.drain(..).filter_map(|call| call.take()) {
             self.request_file_dialog(request);

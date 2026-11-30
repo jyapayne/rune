@@ -223,6 +223,22 @@ fn flush_to_memory(rt: &mut crate::runtime::RuntimeCore, m: &MemoryClipboard) {
     for purpose in reads.collect::<Vec<_>>() {
         if let Some(reply) = m.answer(purpose) { deliver(rt, reply); }
     }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(text) = rt.edit.primary.write.take() { lock(&m.0).primary = Some(text); }
+        let text = m.primary_selection().filter(|t| !t.is_empty());
+        for purpose in primary_reads(rt) {
+            if let Some(reply) = purpose.reply(text.clone().map(ClipboardContent::new)) { deliver(rt, reply); }
+        }
+    }
+}
+
+/// What a flush reads the primary selection for: a middle click's paste into a field, then
+/// `Tx::read_primary_selection`'s reads.
+#[cfg(target_os = "linux")]
+fn primary_reads(rt: &mut crate::runtime::RuntimeCore) -> Vec<Purpose> {
+    let paste = rt.edit.primary.paste.take().map(|target| Purpose::Paste(Some(target), Forms::Text));
+    paste.into_iter().chain(std::mem::take(&mut rt.edit.primary.reads).into_iter().map(Purpose::Read)).collect()
 }
 
 impl crate::runtime::RuntimeCore {
@@ -234,12 +250,12 @@ impl crate::runtime::RuntimeCore {
 /// `Runtime::use_clipboard`. It behaves like the OS clipboard, synchronously.
 #[derive(Clone)]
 pub struct MemoryClipboard(Arc<Mutex<Memory>>);
-struct Memory { core: Core, board: Board }
+struct Memory { core: Core, board: Board, primary: Option<String> }
 #[derive(Default)]
 struct Board { content: Option<ClipboardContent>, revision: u64, fail: Option<String> }
 
 pub fn memory() -> MemoryClipboard {
-    MemoryClipboard(Arc::new(Mutex::new(Memory { core: Core::default(), board: Board::default() })))
+    MemoryClipboard(Arc::new(Mutex::new(Memory { core: Core::default(), board: Board::default(), primary: None })))
 }
 impl MemoryClipboard {
     pub fn text(&self) -> Option<Zeroizing<String>> { self.content().filter(ClipboardContent::has_plain).map(|mut c| Zeroizing::new(std::mem::take(&mut c.text.0))) }
@@ -251,20 +267,25 @@ impl MemoryClipboard {
     /// RTF alone from a word processor.
     pub fn set_content(&self, content: ClipboardContent) {
         let mut m = lock(&self.0);
-        let Memory { core, board } = &mut *m;
+        let Memory { core, board, .. } = &mut *m;
         board.content = Some(content);
         board.revision += 1;
         core.tick(board);
     }
     /// Makes later writes fail with `error`, or succeed again with `None`.
     pub fn fail_writes(&self, error: Option<&str>) { lock(&self.0).board.fail = error.map(Into::into); }
+    /// What's on its primary selection (Linux's, apart from the clipboard): what a runtime's
+    /// selection or `Tx::set_primary_selection` put there, or `set_primary_selection`.
+    pub fn primary_selection(&self) -> Option<String> { lock(&self.0).primary.clone() }
+    /// Selects text as another app would, for a middle click or `Tx::read_primary_selection`.
+    pub fn set_primary_selection(&self, text: &str) { lock(&self.0).primary = Some(text.to_owned()); }
     fn tick(&self) { self.ticked(|_, _| ()) }
     fn answer(&self, purpose: Purpose) -> Option<Reply> { self.ticked(|core, board| core.answer(board, purpose)) }
     fn handle(&self, request: Request) { self.ticked(|core, board| core.handle(board, request)) }
     /// Lets a held secret expire or notice a change first, as the OS worker does per request.
     fn ticked<R>(&self, f: impl FnOnce(&mut Core, &mut Board) -> R) -> R {
         let mut m = lock(&self.0);
-        let Memory { core, board } = &mut *m;
+        let Memory { core, board, .. } = &mut *m;
         core.tick(board);
         f(core, board)
     }

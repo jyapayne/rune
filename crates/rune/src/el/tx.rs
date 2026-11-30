@@ -53,6 +53,9 @@ pub struct Tx {
     pub(crate) copy: Option<crate::ClipboardWrite>,
     pub(crate) paste: bool,
     pub(crate) clipboard_reads: Vec<ClipboardRead>,
+    /// `Tx::set_primary_selection` and `Tx::read_primary_selection`.
+    pub(crate) primary_write: Option<String>,
+    pub(crate) primary_reads: Vec<ClipboardRead>,
     pub(crate) pick_reads: Vec<PickRead>,
     pub(crate) clear_secret: bool,
     pub(crate) text_flights: Vec<(String, String)>,
