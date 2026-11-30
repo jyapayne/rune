@@ -2,8 +2,8 @@
 //! selects (a drag, a double or triple click, Shift+click), in selectable text or a text field,
 //! goes on the primary selection when the button comes up; a middle click in a text field puts
 //! the caret where it landed and pastes the primary selection there. A secure field's text
-//! never goes on it. The clipboard's worker beside it writes and reads it
-//! (`clipboard/primary.rs`), so Cmd/Ctrl+C and Cmd/Ctrl+V never see it.
+//! never goes on it. `clipboard/primary.rs` writes and reads it on the OS (Wayland's primary
+//! selection protocol, or X11's `PRIMARY`), so Cmd/Ctrl+C and Cmd/Ctrl+V never see it.
 use std::hash::BuildHasher;
 
 use super::*;

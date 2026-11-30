@@ -201,6 +201,10 @@ impl Dispatch<WlPointer, u32> for QueueState {
         if state.tearing_down {
             return;
         }
+        let serial = match &event {
+            wl_pointer::Event::Enter { serial, .. } | wl_pointer::Event::Button { serial, .. } => Some(*serial),
+            _ => None,
+        };
         let event = match event {
             wl_pointer::Event::Enter { surface, surface_x, surface_y, .. } => {
                 PointerEvent::Enter { surface: surface.id().protocol_id(), at: (surface_x as f32, surface_y as f32) }
@@ -213,6 +217,10 @@ impl Dispatch<WlPointer, u32> for QueueState {
         };
         if let Some(dev) = state.seats.get_mut(seat) {
             dev.pointing.step(event);
+            // A primary selection is set with the serial of the release that ended it.
+            if serial.is_some() {
+                dev.primary.serial = serial;
+            }
         }
     }
 }

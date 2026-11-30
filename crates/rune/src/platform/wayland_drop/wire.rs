@@ -1,10 +1,10 @@
 //! Native Wayland `wl_data_device` / `wl_data_offer` drop target on winit's display connection.
 //!
 //! One shared controller per `wl_display` binds a single `wl_data_device` per `wl_seat` across all
-//! windows (KWin only delivers drags to a client's first data device per seat), watches its
-//! private event queue with zero idle polling via `layer_shell_machine::watch_loop`, reads
-//! `text/uri-list` pipes on bounded cancellable worker threads, and destroys every proxy before
-//! winit closes `wl_display`.
+//! windows (KWin only delivers drags to a client's first data device per seat) and the seat's
+//! primary selection device (`primary`), watches its private event queue with zero idle polling
+//! via `layer_shell_machine::watch_loop`, reads pipes on bounded cancellable worker threads, and
+//! destroys every proxy before winit closes `wl_display`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -22,6 +22,7 @@ use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, WEnum};
+use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1;
 
 use super::machine::{
     self, Effect, Event, MAX_URI_LIST_BYTES, OfferId, OfferSet, ReadOutcome, ReadPhase, State,
@@ -36,6 +37,8 @@ use crate::window::FileStep;
 
 mod drag;
 pub(crate) use drag::start_drag;
+mod primary;
+pub(crate) use primary::{Pasted, paste_primary, primary_available, set_primary};
 
 thread_local! {
     /// One shared Wayland drop controller per `wl_display` pointer, always touched on the UI thread.
@@ -283,12 +286,14 @@ struct SeatDevice {
     /// This client's own `wl_pointer` on the seat, for the press serial a drag starts with.
     pointer: Option<wayland_client::protocol::wl_pointer::WlPointer>,
     pointing: Pointer,
+    primary: primary::Seat,
 }
 
 struct QueueState {
     manager: Option<WlDataDeviceManager>,
     compositor: Option<wayland_client::protocol::wl_compositor::WlCompositor>,
     shm: Option<wayland_client::protocol::wl_shm::WlShm>,
+    primary_manager: Option<ZwpPrimarySelectionDeviceManagerV1>,
     drag: Option<drag::ActiveDrag>,
     seats: HashMap<u32, SeatDevice>,
     offers: HashMap<OfferId, WlDataOffer>,
@@ -308,6 +313,7 @@ impl QueueState {
             manager: None,
             compositor: None,
             shm: None,
+            primary_manager: None,
             drag: None,
             seats: HashMap::new(),
             offers: HashMap::new(),
@@ -332,6 +338,7 @@ impl QueueState {
         let seat = registry.bind::<WlSeat, _, _>(name, version.min(5), qh, name);
         let device = manager.get_data_device(&seat, qh, name);
         self.seats.insert(name, SeatDevice {
+            primary: primary::Seat::new(self.primary_manager.as_ref(), &seat, qh, name),
             seat,
             device,
             pending: OfferSet::default(),
@@ -361,6 +368,7 @@ impl QueueState {
         if let Some(pointer) = seat_dev.pointer.take() {
             drag::release_pointer(pointer, &backend);
         }
+        seat_dev.primary.destroy();
         if seat_dev.seat.version() >= 5 {
             seat_dev.seat.release();
         } else {
@@ -682,6 +690,7 @@ impl Controller {
         state.manager = Some(manager);
         state.compositor = globals.bind(&qh, 1..=4, ()).ok();
         state.shm = globals.bind(&qh, 1..=1, ()).ok();
+        state.primary_manager = globals.bind(&qh, 1..=1, ()).ok();
         let initial_seats: Vec<(u32, u32)> = globals
             .contents()
             .clone_list()
@@ -766,6 +775,9 @@ impl Drop for Controller {
         let seat_names: Vec<u32> = self.state.seats.keys().copied().collect();
         for seat_name in seat_names {
             self.state.remove_seat(seat_name, &self.conn);
+        }
+        if let Some(manager) = self.state.primary_manager.take() {
+            manager.destroy();
         }
         for (_, offer) in self.state.offers.drain() {
             offer.destroy();

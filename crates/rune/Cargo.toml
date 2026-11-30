@@ -220,10 +220,11 @@ naga = { version = "~30.0.1", default-features = false, features = ["wgsl-in", "
 # Experimental swash oracle in `examples/text_quality.rs`.
 swash = { workspace = true }
 
-# The fake compositor `capture`'s tests talk to (`capture/fake_compositor.rs`).
+# The fake compositors tests talk to (`capture/fake_compositor.rs`, and the primary selection's
+# in `platform/wayland_drop/wire/primary_fake.rs`).
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))'.dev-dependencies]
 wayland-server = "0.31"
-wayland-protocols = { version = "0.32", features = ["server", "staging"] }
+wayland-protocols = { version = "0.32", features = ["server", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3", features = ["server"] }
 wayland-protocols-hyprland = { version = "1.2", features = ["server"] }
 
