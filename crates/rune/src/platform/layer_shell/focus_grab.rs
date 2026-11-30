@@ -3,6 +3,7 @@
 //! surface is the whitelist of a focus grab: a press or touch anywhere else ends the grab, and
 //! the compositor says so. The compositor's global is optional; without it there is no grab.
 
+use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 
@@ -44,6 +45,20 @@ impl Dispatch<HyprlandFocusGrabV1, ()> for State {
     }
 }
 
+/// The frame callback behind a live surface's switch to `Exclusive`: once it is done the
+/// compositor applied the commit that asked for the keys, and the grab may guard the surface.
+pub(super) struct GrabAfter(pub(super) WlSurface);
+
+impl Dispatch<WlCallback, GrabAfter> for State {
+    fn event(state: &mut Self, cb: &WlCallback, event: wl_callback::Event, after: &GrabAfter, _: &Connection, qh: &QueueHandle<Self>) {
+        // One the surface let go of since (a hide, another policy) is no longer waited on.
+        if matches!(event, wl_callback::Event::Done { .. }) && state.grab_after.as_ref() == Some(cb) {
+            state.grab_after = None;
+            state.grab_focus(&after.0, qh);
+        }
+    }
+}
+
 impl State {
     /// Guards the surface a buffer just mapped: from here a press outside it clears the grab.
     /// Nothing where the overlay doesn't take every key, or the compositor lacks the protocol.
@@ -56,8 +71,9 @@ impl State {
         self.grab = Some(grab);
     }
 
-    /// Ends the grab, if one guards the surface. Destroyed, it sends no `cleared`.
+    /// Ends the grab, if one guards the surface or waits to. Destroyed, it sends no `cleared`.
     pub(super) fn release_grab(&mut self) {
+        self.grab_after = None;
         if let Some(grab) = self.grab.take() { grab.destroy(); }
     }
 }

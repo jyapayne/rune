@@ -104,6 +104,10 @@ struct State {
     /// compositor has it, and the grab that guards the surface while a buffer maps it.
     grab_manager: Option<focus_grab::HyprlandFocusGrabManagerV1>,
     grab: Option<focus_grab::HyprlandFocusGrabV1>,
+    /// The frame callback a live surface's switch to `Exclusive` waits on before its grab: the
+    /// compositor may apply that commit a frame late (behind a FIFO barrier), and a grab made
+    /// before it is cleared as the interactivity lands.
+    grab_after: Option<WlCallback>,
 }
 
 impl Dispatch<WlOutput, ()> for State {

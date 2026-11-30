@@ -202,14 +202,22 @@ impl LayerSurface {
         };
         if let Some(seat) = &self.seat { self.state.update_seat(seat, &qh); }
         let want = keyboard::shown_interactivity(keys);
+        let mapped = matches!(self.state.mapping, mapping::State::Mapped { .. });
         if shown && self.interactivity != want {
             self.ask_interactivity(want);
+            // The grab waits for the compositor to apply this commit: one behind a FIFO
+            // barrier lands a frame late, and clears a grab made before it.
+            if exclusive && mapped && self.state.grab_manager.is_some() && self.state.grab.is_none() {
+                self.state.grab_after = Some(self.surface.frame(&qh, super::focus_grab::GrabAfter(self.surface.clone())));
+            }
             self.commit();
         }
-        if shown && exclusive && matches!(self.state.mapping, mapping::State::Mapped { .. }) {
+        if shown && exclusive && mapped {
             // Still entered after a dismissal, it has the focus back as when mapped again.
             self.state.step_keyboard_focus(keyboard::FocusEvent::Mapped);
-            self.state.grab_focus(&self.surface, &qh);
+            if self.state.grab_after.is_none() {
+                self.state.grab_focus(&self.surface, &qh);
+            }
         }
         self.flush_checked();
         ime

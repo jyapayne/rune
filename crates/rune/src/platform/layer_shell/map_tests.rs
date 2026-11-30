@@ -42,6 +42,8 @@ struct Seen {
     requests: Vec<String>,
     layer: u32,
     grab: u32,
+    /// The callbacks `wl_surface.frame` asked for, newest last; the mock answers none itself.
+    frames: Vec<u32>,
 }
 
 /// A compositor that knows a layer surface's rules as wlroots keeps them: the first commit of
@@ -133,6 +135,7 @@ fn mock_compositor_with(mut server: UnixStream, seen: Arc<Mutex<Seen>>, seat: bo
                         null_attached = u32_at(&payload, 0) == 0;
                         note(if null_attached { "attach nil" } else { "attach buffer" }.into());
                     }
+                    3 => seen.lock().unwrap().frames.push(u32_at(&payload, 0)),
                     6 if std::mem::take(&mut null_attached) => {
                         note("commit unmap".into());
                         initialised = false;
@@ -319,7 +322,7 @@ fn an_exclusive_surface_asks_for_the_keys_as_it_shows_and_guards_itself_with_a_f
 #[test]
 fn a_live_surface_switches_its_keys_between_none_exclusive_and_on_demand() -> std::io::Result<()> {
     let (client, server) = UnixStream::pair()?;
-    let server_tx = server.try_clone()?;
+    let mut server_tx = server.try_clone()?;
     let seen = Arc::new(Mutex::new(Seen::default()));
     let compositor = mock_compositor_with(server, seen.clone(), true);
     let Ok(host) = Connection::from_socket(client) else { return Ok(()); };
@@ -334,10 +337,15 @@ fn a_live_surface_switches_its_keys_between_none_exclusive_and_on_demand() -> st
     assert!(requests(&host, &seen).is_empty());
     assert!(!layer.supports_keys());
 
-    // Exclusive while shown: the keyboard, the keys in a commit of their own, and the grab at
-    // once, since a buffer already maps the surface.
+    // Exclusive while shown: the keyboard and the keys in a commit of their own. The grab waits
+    // for that commit's frame callback: a compositor that applies it a frame late (behind a
+    // FIFO barrier) would clear a grab made before it.
     assert_eq!(layer.set_keys(KeyPolicy::Exclusive, true), None);
-    assert_eq!(requests(&host, &seen), ["get_keyboard", "set_keyboard_interactivity 1", "commit", "create_grab", "grab add_surface ours", "grab commit"]);
+    assert_eq!(requests(&host, &seen), ["get_keyboard", "set_keyboard_interactivity 1", "commit"]);
+    let applied = *seen.lock().unwrap().frames.last().expect("a frame callback for the keys' commit");
+    send(&mut server_tx, applied, 0, &0u32.to_ne_bytes())?;
+    turn_until(&host, &mut layer, true, |l| l.state.grab.is_some());
+    assert_eq!(requests(&host, &seen), ["create_grab", "grab add_surface ours", "grab commit"]);
     assert!(layer.supports_keys());
     layer.state.step_keyboard_focus(keyboard::FocusEvent::EnterOurs);
     assert!(matches!(layer.dispatch().input[..], [Input::Focus(true)]));
